@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   emptyRoutineForm, routineToForm, validateRoutineForm, buildRoutineInput, emptyRow, newRowAfter,
   moveRow, sortRowsByTime, toggleWorkday, workdaysLabel, previewDay, dayFocus, routineErrorCount,
+  applyHiddenFromDetail, hiddenRowCount,
 } from '../routine-form.js';
 import {
   routineHeaderField, sheetToRoutineRows, timeCell, bodyAreasCell, importReasonLabel,
@@ -110,6 +111,42 @@ describe('routine form', () => {
   });
 });
 
+describe('hidden routine rows (sprint 4)', () => {
+  const detail = (hidden) => ({
+    routine: { id: 'r1', title_en: 'Desk', workdays: [0, 1, 2, 3, 4], day_titles: {}, status: 'published' },
+    items: [
+      { id: 'i1', exercise_id: neck.id, at_time: '09:00', weekday: null, exercise: neck, hidden_at: hidden ? '2026-11-15T08:00:00Z' : null },
+      { id: 'i2', exercise_id: push.id, at_time: '10:00', weekday: null, exercise: push },
+    ],
+  });
+
+  it('reads hidden_at into the form and leaves hidden rows out of the phone preview', () => {
+    const f = routineToForm(detail(true));
+    expect(f.rows.map((r) => r.hidden_at)).toEqual(['2026-11-15T08:00:00Z', null]);
+    expect(hiddenRowCount(f.rows)).toBe(1);
+    expect(previewDay(f, 0, byId, 'en').map((p) => p.title)).toEqual(['Wall push-ups']);
+    expect(emptyRow().hidden_at).toBe(null);
+  });
+
+  it('never sends hidden_at on save, so the server keeps it; the row keeps its id', () => {
+    const input = buildRoutineInput(routineToForm(detail(true)));
+    expect(input.items.map((it) => it.id)).toEqual(['i1', 'i2']);
+    expect(input.items.every((it) => !('hidden_at' in it))).toBe(true);
+  });
+
+  it('takes hidden_at from the server answer without touching unsaved edits or new rows', () => {
+    const f = routineToForm(detail(false));
+    const edited = [{ ...f.rows[0], at_time: '09:45', sets_reps: '3 × 12' }, f.rows[1], emptyRow({ key: 'new', mode: 'text', title_en: 'Water' })];
+    const next = applyHiddenFromDetail(edited, detail(true));
+    expect(next[0]).toMatchObject({ id: 'i1', hidden_at: '2026-11-15T08:00:00Z', at_time: '09:45', sets_reps: '3 × 12' });
+    expect(next[1]).toBe(edited[1]);       // unchanged rows are the same objects
+    expect(next[2]).toBe(edited[2]);       // a row not saved yet is left alone
+    const shown = applyHiddenFromDetail(next, detail(false));
+    expect(shown[0]).toMatchObject({ hidden_at: null, at_time: '09:45' });
+    expect(applyHiddenFromDetail(next, null)).toEqual(next);
+  });
+});
+
 describe('routine sheet', () => {
   it('maps English and Arabic headers', () => {
     expect(['Time', 'Exercise', 'sets_reps', 'Weekday', 'Body areas', 'YouTube'].map(routineHeaderField))
@@ -127,7 +164,25 @@ describe('routine sheet', () => {
     expect(timeCell(0.5)).toBe('12:00');
     expect(timeCell('2:15 pm')).toBe('2:15 pm');
     expect(bodyAreasCell('Neck, upper back; الكتف')).toEqual(['neck', 'upper_back', 'shoulders']);
-    expect(bodyAreasCell('Knees')).toEqual(['knees']); // unknown: the server warns
+    expect(bodyAreasCell('Scalp')).toEqual(['scalp']); // unknown: the server warns
+  });
+
+  it('reads the anatomy words coaches write as the app’s body areas', () => {
+    expect(bodyAreasCell('Hips, Knees, Ankles, Shoulders')).toEqual(['hips', 'legs', 'shoulders']);
+    expect(bodyAreasCell('Thoracic Spine, Scapula, Spine, Lats')).toEqual(['upper_back']);
+    expect(bodyAreasCell('Wrists, Fingers, Forearms')).toEqual(['wrists', 'arms']);
+    expect(bodyAreasCell('Hamstrings, Glutes, Calves, Back')).toEqual(['legs', 'hips', 'upper_back']);
+    expect(bodyAreasCell('Pelvis, Lower Back')).toEqual(['hips', 'lower_back']);
+    expect(bodyAreasCell('Adductors, Inner Thighs, Quads')).toEqual(['legs']);
+    expect(bodyAreasCell('Hip Abductors, Hip Flexors')).toEqual(['hips']);
+    expect(bodyAreasCell('Biceps, Triceps, Rear Deltoids')).toEqual(['arms', 'shoulders']);
+  });
+
+  it('reads a "section - muscles" cell, as in the strength sheet', () => {
+    expect(bodyAreasCell('Lower Body - Quads, Glutes, Hips')).toEqual(['legs', 'hips']);
+    expect(bodyAreasCell('Upper Body + Core - Biceps, Shoulders')).toEqual(['arms', 'core', 'shoulders']);
+    expect(bodyAreasCell('Full Body – Chest')).toEqual(['full_body', 'chest']);
+    expect(bodyAreasCell('Full-body')).not.toContain('full'); // only a spaced dash separates
   });
 
   it('reads rows under the header, skipping empty lines, with Excel row numbers', () => {
@@ -159,8 +214,12 @@ describe('routine sheet', () => {
     expect(importReasonLabel('bad_time', 'en')).toMatch(/09:30/);
     expect(importReasonLabel('weekday_not_workday', 'ar')).toBe('اليوم ده مش يوم شغل');
     expect(importReasonLabel('something_new', 'en')).toBe('something_new');
-    expect(routineTemplateHeaders('en')).toEqual(['time', 'exercise', 'sets_reps', 'weekday', 'body_areas', 'youtube']);
-    expect(routineTemplateHeaders('ar').map(routineHeaderField)).toEqual(['time', 'exercise', 'sets_reps', 'weekday', 'body_areas', 'youtube']);
+    const all = ['time', 'exercise', 'exercise_ar', 'sets_reps', 'sets_reps_ar', 'weekday', 'body_areas',
+      'youtube', 'how_en', 'how_ar', 'note_en', 'note_ar'];
+    expect(routineTemplateHeaders('en')).toEqual(all);
+    // Every template header, in both languages, is read back as its own column.
+    expect(routineTemplateHeaders('en').map(routineHeaderField)).toEqual(all);
+    expect(routineTemplateHeaders('ar').map(routineHeaderField)).toEqual(all);
     expect(routineTemplateHelpRows('ar')[0][0]).toBe('العمود');
   });
 });
@@ -218,5 +277,8 @@ describe('routine report shaping', () => {
     expect(en[3].rows[1]).toEqual(['Neck release', 200, 400, '50%']);
     expect(en[5].rows[1]).toEqual(['Amira', 'Finance', 5, 40, 2, 3, '2026-11-09']);
     expect(reportSheets(REPORT, { enabled: false, people: [] }, 'ar').map((s) => s.sheet)).toEqual(['ملخص', 'باليوم', 'بالفريق', 'بالتمرين', 'بالساعة']);
+    // Sprint 4, "Everyone takes part": the sheet is just "People".
+    expect(reportSheets(REPORT, { ...people, everyone: true }, 'en')[5].sheet).toBe('People');
+    expect(reportSheets(REPORT, { ...people, everyone: true }, 'ar')[5].sheet).toBe('الناس');
   });
 });
