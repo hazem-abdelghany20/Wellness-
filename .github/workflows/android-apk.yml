@@ -1,0 +1,78 @@
+name: Android APK (beta)
+
+# Builds the Capacitor Android app and publishes the APK on the
+# "android-beta" GitHub release, so testers get one stable download link:
+#   https://github.com/<owner>/<repo>/releases/download/android-beta/WellnessPlus-beta.apk
+# Runs on every push to feat/android, or by hand (Actions → Run workflow).
+#
+# The APK is debug-signed (sideload beta, not Play Store). Each runner makes
+# its own debug key, so testers uninstall the old APK before a new one.
+#
+# Repository secrets: VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY (same as iOS).
+
+on:
+  push:
+    branches: [feat/android]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build the web app and copy it into the Android project
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          [ -n "$VITE_SUPABASE_URL" ] && [ -n "$VITE_SUPABASE_ANON_KEY" ] || { echo "::error::VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY secrets missing"; exit 1; }
+          npm run build
+          npx cap sync android
+
+      - name: Build the APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/WellnessPlus-beta.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WellnessPlus-beta-apk
+          path: ${{ runner.temp }}/WellnessPlus-beta.apk
+
+      - name: Publish on the android-beta release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="Wellness+ Android beta, built from ${GITHUB_SHA::7} on $(date -u +%Y-%m-%d). Open this link on the phone, allow installs from the browser, then sign in with your company code, work email and a password."
+          if gh release view android-beta >/dev/null 2>&1; then
+            gh release upload android-beta "$RUNNER_TEMP/WellnessPlus-beta.apk" --clobber
+            gh release edit android-beta --notes "$NOTES"
+          else
+            gh release create android-beta "$RUNNER_TEMP/WellnessPlus-beta.apk" \
+              --target "$GITHUB_SHA" --prerelease \
+              --title "Wellness+ Android beta" --notes "$NOTES"
+          fi
