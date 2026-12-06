@@ -5,7 +5,7 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 const lib = vi.hoisted(() => ({
   listRoutines: vi.fn(), getRoutineDetail: vi.fn(), saveRoutine: vi.fn(), listExercises: vi.fn(), saveExercise: vi.fn(),
   setLibraryStatus: vi.fn(), setLibraryPref: vi.fn(), copyRoutine: vi.fn(), copyExercise: vi.fn(),
-  listRoutineAssignments: vi.fn(), assignRoutine: vi.fn(), endRoutineAssignment: vi.fn(), getMyCompanySettings: vi.fn(),
+  listRoutineAssignments: vi.fn(), assignRoutine: vi.fn(), listAssignablePeople: vi.fn(), endRoutineAssignment: vi.fn(), getMyCompanySettings: vi.fn(),
   previewRoutineImport: vi.fn(), importRoutine: vi.fn(), uploadCompanyMedia: vi.fn(), removeCompanyMedia: vi.fn(async () => {}),
   resolveMedia: vi.fn(async () => null), getMediaUrl: vi.fn(async () => null),
 }));
@@ -36,6 +36,11 @@ beforeEach(() => {
   lib.getMyCompanySettings.mockResolvedValue({ today: '2026-11-09', timezone: 'Africa/Cairo' });
   lib.saveRoutine.mockImplementation(async (input) => detailOf({ id: input.id || 'r-new', company_id: 'c1', ...input }, []));
   lib.assignRoutine.mockResolvedValue({ id: 'a2' });
+  lib.listAssignablePeople.mockResolvedValue([
+    { email: 'farida.hafeez@ueg.com', name: 'Farida Hafeez', team: 'Finance', joined: true },
+    { email: 'yasmin.ali@ueg.com', name: 'Yasmin Ali', team: null, joined: false },
+    { email: 'omar.k@ueg.com', name: 'Omar Kamel', team: 'Sales', joined: true },
+  ]);
   lib.endRoutineAssignment.mockResolvedValue({ id: 'a1' });
   lib.saveExercise.mockImplementation(async (input) => ({ id: 'ex-quick', company_id: 'c1', status: 'published', ...input }));
 });
@@ -134,6 +139,44 @@ describe('HR routines', () => {
     fireEvent.click(within(screen.getByRole('form', { name: 'Assign routine' })).getByRole('button', { name: 'Assign' }));
     expect(await screen.findByText('Those people already have this routine for those dates.')).toBeInTheDocument();
     expect(lib.assignRoutine).toHaveBeenCalledWith({ routineId: 'r-desk', teamId: 'team-fin', startsOn: '2026-11-09', endsOn: '2026-12-31' });
+  });
+
+  it('assigns to named people found by search, invited people included', async () => {
+    view();
+    fireEvent.click(await screen.findByRole('button', { name: 'Assign' }));
+    expect(lib.listAssignablePeople).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Some people' }));
+    const form = screen.getByRole('form', { name: 'Assign routine' });
+    // Nobody picked yet → plain-words error, nothing sent.
+    fireEvent.click(within(form).getByRole('button', { name: 'Assign' }));
+    expect(await screen.findByText('Pick at least one person.')).toBeInTheDocument();
+    expect(lib.assignRoutine).not.toHaveBeenCalled();
+
+    await screen.findByText('Farida Hafeez');
+    expect(screen.getByText('Invited')).toBeInTheDocument();          // Yasmin hasn't joined yet
+    fireEvent.change(screen.getByLabelText('Search people'), { target: { value: 'finance' } });
+    expect(screen.queryByText('Omar Kamel')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox'));                    // Farida
+    fireEvent.change(screen.getByLabelText('Search people'), { target: { value: 'yasmin' } });
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.getByText('2 picked')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Assign' }));
+    await waitFor(() => expect(lib.assignRoutine).toHaveBeenCalledWith({
+      routineId: 'r-desk', teamId: null, startsOn: '2026-11-09', endsOn: null,
+      people: ['farida.hafeez@ueg.com', 'yasmin.ali@ueg.com'],
+    }));
+  });
+
+  it('shows named people on an assignment', async () => {
+    lib.listRoutineAssignments.mockResolvedValue([
+      { id: 'a3', routine_id: 'r-desk', routine_title_en: 'Daily desk routine', team_id: null, team_name: null,
+        people: [{ email: 'a@x.com', name: 'Farida Hafeez', joined: true }, { email: 'b@x.com', name: 'Yasmin Ali', joined: false },
+                 { email: 'c@x.com', name: null, joined: false }, { email: 'd@x.com', name: 'Omar Kamel', joined: true }],
+        starts_on: '2026-11-01', ends_on: null, active: true, status: 'active' },
+    ]);
+    view();
+    expect(await screen.findByText(/Farida, Yasmin, c@x\.com \+1 · 1 Nov/)).toBeInTheDocument();
   });
 
   it('"Use this" copies a Wellness House routine and opens the copy', async () => {
