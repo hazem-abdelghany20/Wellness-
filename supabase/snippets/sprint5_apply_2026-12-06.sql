@@ -2,6 +2,7 @@
 -- NEW empty query tab, nothing highlighted; confirm the "destructive operations" warning (it replaces functions).
 -- Contains 20261206000001_assign_routine_to_people.sql: HR can give a routine to named people (by email,
 -- joined or only invited). A person's own routine replaces the team / everyone routine for that person.
+-- Also my_reminder_schedule: what the phone app schedules as its own routine reminders.
 -- One transaction: if anything fails, nothing changes. Safe to run again.
 
 BEGIN;
@@ -293,6 +294,67 @@ BEGIN
     INTO v_out
     FROM (SELECT * FROM joined UNION ALL SELECT * FROM invited) x;
   RETURN v_out;
+END;
+$$;
+
+-- Phone app (iOS / Android) reminders: the app schedules them on the phone
+-- itself. This is the plan it schedules — my next p_days days of timed rows
+-- (not muted, not ticked yet), as exact instants. Empty while my reminders
+-- switch is off.
+CREATE OR REPLACE FUNCTION public.my_reminder_schedule(p_days INT DEFAULT 7)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  v_uid     UUID := auth.uid();
+  v_company UUID := public.auth_company_id();
+  v_team    UUID;
+  v_tz      TEXT;
+  v_today   DATE;
+  v_now     TIMESTAMPTZ := public.clock_now();
+  v_on      BOOLEAN;
+  v_muted   UUID[];
+  v_out     JSONB;
+BEGIN
+  IF v_uid IS NULL OR v_company IS NULL THEN
+    RAISE EXCEPTION 'not_authenticated' USING ERRCODE = '42501';
+  END IF;
+  SELECT p.team_id INTO v_team FROM public.profiles p
+   WHERE p.id = v_uid AND p.company_id = v_company AND p.deleted_at IS NULL;
+  IF NOT FOUND THEN RAISE EXCEPTION 'not_authenticated' USING ERRCODE = '42501'; END IF;
+  SELECT pp.routine_reminders, pp.muted_item_ids INTO v_on, v_muted
+    FROM public.profile_prefs pp WHERE pp.user_id = v_uid;
+  v_tz    := public.company_tz(v_company);
+  v_today := public.company_today(v_company);
+  IF NOT COALESCE(v_on, false) THEN
+    RETURN jsonb_build_object('enabled', false, 'timezone', v_tz, 'items', '[]'::jsonb);
+  END IF;
+
+  SELECT COALESCE(jsonb_agg(jsonb_build_object(
+           'item_id', x.item_id, 'day', x.day, 'at', x.at, 'at_time', to_char(x.at_time, 'HH24:MI'),
+           'title_en', x.title_en, 'title_ar', x.title_ar,
+           'sets_reps', x.sets_reps, 'sets_reps_ar', x.sets_reps_ar)
+         ORDER BY x.at), '[]'::jsonb)
+    INTO v_out
+    FROM (
+      SELECT d.item_id, cal.day, i.at_time,
+             ((cal.day + i.at_time) AT TIME ZONE v_tz) AS at,
+             COALESCE(nullif(btrim(i.title_en), ''), e.name_en) AS title_en,
+             COALESCE(nullif(btrim(i.title_ar), ''), e.name_ar) AS title_ar,
+             COALESCE(i.sets_reps, e.default_sets_reps) AS sets_reps,
+             COALESCE(i.sets_reps_ar, e.default_sets_reps_ar) AS sets_reps_ar
+        FROM (SELECT (v_today + k)::date AS day
+                FROM generate_series(0, LEAST(GREATEST(COALESCE(p_days, 7), 1), 14) - 1) k) cal
+       CROSS JOIN LATERAL public.routine_due_items(v_company, v_team, cal.day, v_uid) d
+        JOIN public.routine_items i ON i.id = d.item_id
+        LEFT JOIN public.exercises e ON e.id = i.exercise_id
+       WHERE i.at_time IS NOT NULL
+         AND NOT (d.item_id = ANY (COALESCE(v_muted, '{}'::uuid[])))
+         AND NOT EXISTS (SELECT 1 FROM public.routine_checks c
+                          WHERE c.user_id = v_uid AND c.item_id = d.item_id AND c.check_date = cal.day)
+    ) x
+   WHERE x.at > v_now;
+
+  RETURN jsonb_build_object('enabled', true, 'timezone', v_tz, 'items', v_out);
 END;
 $$;
 
@@ -1685,23 +1747,26 @@ GRANT EXECUTE ON FUNCTION public.routine_assignments_for(UUID, UUID, DATE, UUID)
                           public.routine_people_normalize(UUID, TEXT[])
   TO service_role;
 
--- HR calls (the function checks the role itself).
+-- App calls (each function checks the caller itself).
 REVOKE EXECUTE ON FUNCTION public.hr_assign_routine(UUID, UUID, DATE, DATE, TEXT[]),
-                           public.hr_assignable_people()
+                           public.hr_assignable_people(),
+                           public.my_reminder_schedule(INT)
   FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.hr_assign_routine(UUID, UUID, DATE, DATE, TEXT[]),
-                          public.hr_assignable_people()
+                          public.hr_assignable_people(),
+                          public.my_reminder_schedule(INT)
   TO authenticated, service_role;
 
 
 COMMIT;
 NOTIFY pgrst, 'reload schema';
 
--- Done if this returns one row with all three = true.
+-- Done if this returns one row with all four = true.
 SELECT
   EXISTS (SELECT 1 FROM information_schema.columns
            WHERE table_schema = 'public' AND table_name = 'routine_assignments'
              AND column_name = 'person_emails')                                              AS people_column,
   to_regprocedure('public.hr_assign_routine(uuid, uuid, date, date, text[])') IS NOT NULL
     AND to_regprocedure('public.hr_assignable_people()') IS NOT NULL                          AS hr_calls_ready,
-  to_regprocedure('public.routine_assignments_for(uuid, uuid, date, uuid)') IS NOT NULL      AS resolver_ready;
+  to_regprocedure('public.routine_assignments_for(uuid, uuid, date, uuid)') IS NOT NULL      AS resolver_ready,
+  to_regprocedure('public.my_reminder_schedule(integer)') IS NOT NULL                        AS phone_reminders_ready;
