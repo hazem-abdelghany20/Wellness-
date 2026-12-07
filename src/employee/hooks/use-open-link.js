@@ -1,9 +1,12 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { parseOpenLink, withoutOpenParams } from '../lib/push-ui.js';
+import { onNativeReminderTap } from '../../lib/local-reminders';
 
 // "Open from a notification". A tap on a push opens the app at
 // /?open=today&item=<id> or /?open=notifs&broadcast=<id> (public/sw.js), or
 // — when the app is already open — posts { type: 'OPEN_URL', url } to it.
+// In the phone app, a tap on a routine reminder (a local notification) does
+// the same as /?open=today&item=<id>.
 // Returns [link, clear]: link = { open, item | broadcast, n } until cleared.
 // The open / item / broadcast params are taken off the address bar at once.
 //
@@ -49,6 +52,8 @@ export function useOpenLink({ onSubscriptionChanged } = {}) {
     sw.addEventListener('message', onMessage);
     return () => sw.removeEventListener('message', onMessage);
   }, []);
+
+  useEffect(() => onNativeReminderTap((l) => setLink({ ...l, n: ++seq })), []);
 
   const clear = useCallback(() => setLink(null), []);
   return [link, clear];

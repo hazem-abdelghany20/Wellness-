@@ -27,8 +27,13 @@ export function unsupportedText(reason, lang) {
 }
 
 // How to allow notifications again after "Block" (only settings can undo it).
-export function deniedHelp(ios, lang) {
+// native: the phone app (on Android the path is in the phone's App settings).
+export function deniedHelp(ios, lang, native = false) {
   const s = (en, ar) => (lang === 'ar' ? ar : en);
+  if (native && !ios) {
+    return s('Notifications are off for Wellness+. To allow them: phone Settings → Apps → Wellness+ → Notifications → Allow. Then come back here.',
+             'الإشعارات مقفولة لـ ⁦Wellness+⁩. علشان تسمح بيها: إعدادات الموبايل ← التطبيقات ← ⁦Wellness+⁩ ← الإشعارات ← سماح. وبعدين ارجع هنا.');
+  }
   return ios
     ? s('Notifications are off for Wellness+. To allow them: iPhone Settings → Notifications → Wellness+ → Allow Notifications. Then come back here.',
         'الإشعارات مقفولة لـ ⁦Wellness+⁩. علشان تسمح بيها: الإعدادات في الآيفون ← الإشعارات ← ⁦Wellness+⁩ ← السماح بالإشعارات. وبعدين ارجع هنا.')

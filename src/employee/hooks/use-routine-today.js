@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { getMyToday, checkRoutineItem, setItemMuted } from '../../lib/supabase-routines';
+import { syncNativeReminders } from '../../lib/local-reminders';
 import { applyPending } from '../lib/routine-today.js';
 
 // Today's routine for the signed-in employee. Lives in App so the tab bar
@@ -63,6 +64,8 @@ export function useRoutineToday(enabled = true) {
       if (pendingRef.current.get(itemId)?.seq === seq) pendingRef.current.delete(itemId);
       if (seq > acceptedRef.current) { acceptedRef.current = seq; setConfirmed(next); }
       syncPending();
+      // Phone app: no reminder for a row already ticked (and back if unticked).
+      syncNativeReminders().catch(() => {});
       return true;
     } catch (e) {
       if (!aliveRef.current) return false;
@@ -90,6 +93,7 @@ export function useRoutineToday(enabled = true) {
     setConfirmed((s) => flip(s, !!muted));
     try {
       await setItemMuted(itemId, !!muted);
+      syncNativeReminders().catch(() => {});
       return true;
     } catch (e) {
       if (aliveRef.current) { setConfirmed((s) => flip(s, !muted)); setSaveError({ itemId, error: e }); }

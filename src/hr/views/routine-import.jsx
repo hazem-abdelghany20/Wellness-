@@ -1,4 +1,5 @@
 import React from 'react';
+import { PeoplePicker, useAssignablePeople } from './people-picker.jsx';
 import { DENSITY } from '../../shared/tokens.jsx';
 import { HRButton, Panel, PanelHeader, Badge } from '../../shared/components.jsx';
 import { Field, Choice, inputStyle, LangPair } from '../../shared/authoring/ui.jsx';
@@ -52,7 +53,7 @@ const fileTitle = (name) => clean(String(name || '').replace(/\.[a-z0-9]+$/i, ''
 
 // Import a routine from the coach's sheet: template → upload → preview
 // (problems, warnings, new exercises) → import (optionally assign).
-export function RoutineImportPanel({ theme, lang, density, teams = [], today, onImported, onClose, api, videoApi = bulkVideoApi }) {
+export function RoutineImportPanel({ theme, lang, density, teams = [], today, onImported, onClose, api, videoApi = bulkVideoApi, loadPeople }) {
   const T = theme;
   const s = (en, ar) => (lang === 'ar' ? ar : en);
   const preview = api?.preview || previewRoutineImport;
@@ -61,8 +62,10 @@ export function RoutineImportPanel({ theme, lang, density, teams = [], today, on
   const [form, setForm] = React.useState({ title_en: '', title_ar: '' });
   const [parsed, setParsed] = React.useState(null);   // { rows, warnings, fileName }
   const [summary, setSummary] = React.useState(null);
-  const [assign, setAssign] = React.useState('none'); // 'none' | 'all' | 'team'
+  const [assign, setAssign] = React.useState('none'); // 'none' | 'all' | 'team' | 'people'
   const [teamId, setTeamId] = React.useState('');
+  const [people, setPeople] = React.useState([]);
+  const roster = useAssignablePeople(assign === 'people', lang, loadPeople);
   const [startsOn, setStartsOn] = React.useState(() => upcomingSunday(today));
   const [busy, setBusy] = React.useState(null);       // 'read' | 'save'
   const [error, setError] = React.useState(null);
@@ -70,7 +73,10 @@ export function RoutineImportPanel({ theme, lang, density, teams = [], today, on
 
   const header = () => ({
     title_en: clean(form.title_en), ...(clean(form.title_ar) ? { title_ar: clean(form.title_ar) } : {}),
-    ...(assign !== 'none' ? { assign: true, team_id: assign === 'team' ? teamId : null, starts_on: startsOn } : {}),
+    ...(assign !== 'none' ? {
+      assign: true, team_id: assign === 'team' ? teamId : null, starts_on: startsOn,
+      ...(assign === 'people' ? { people } : {}),
+    } : {}),
   });
 
   async function onFile(e) {
@@ -105,6 +111,7 @@ export function RoutineImportPanel({ theme, lang, density, teams = [], today, on
   async function doImport() {
     if (!clean(form.title_en)) { setError(s('Add the routine name in English.', 'اكتب اسم الروتين بالإنجليزي.')); return; }
     if (assign === 'team' && !teamId) { setError(s('Pick the team.', 'اختار الفريق.')); return; }
+    if (assign === 'people' && !people.length) { setError(s('Pick at least one person.', 'اختار شخص واحد على الأقل.')); return; }
     setBusy('save'); setError(null);
     try {
       const out = await save(header(), parsed.rows);
@@ -198,6 +205,7 @@ export function RoutineImportPanel({ theme, lang, density, teams = [], today, on
                 <Choice theme={T} selected={assign === 'none'} onClick={() => setAssign('none')}>{s('Not yet', 'لسه')}</Choice>
                 <Choice theme={T} selected={assign === 'all'} onClick={() => setAssign('all')}>{s('Everyone', 'كل الموظفين')}</Choice>
                 {teams.length > 0 && <Choice theme={T} selected={assign === 'team'} onClick={() => setAssign('team')}>{s('One team', 'فريق واحد')}</Choice>}
+                <Choice theme={T} selected={assign === 'people'} onClick={() => setAssign('people')}>{s('Some people', 'ناس معيّنين')}</Choice>
                 {assign === 'team' && (
                   <select value={teamId} onChange={(e) => setTeamId(e.target.value)} aria-label={s('Team', 'الفريق')} style={{ ...inputStyle(T), width: 200 }}>
                     <option value="">{s('Pick a team…', 'اختار فريق…')}</option>
@@ -209,6 +217,10 @@ export function RoutineImportPanel({ theme, lang, density, teams = [], today, on
                     aria-label={s('Start date', 'تاريخ البداية')} style={{ ...inputStyle(T), width: 170 }}/>
                 )}
               </div>
+              {assign === 'people' && (
+                <PeoplePicker theme={T} lang={lang} people={roster.people} loading={roster.loading} error={roster.error}
+                  value={people} onChange={setPeople}/>
+              )}
             </div>
 
             <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 16 }}>

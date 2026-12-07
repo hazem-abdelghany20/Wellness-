@@ -33,6 +33,7 @@ import { useWalkthrough, WalkthroughCard } from '../shared/walkthrough.jsx';
 import { employeeTourSteps } from './lib/tour-steps.js';
 import { TabBar } from './components/tab-bar.jsx';
 import { useOpenLink } from './hooks/use-open-link.js';
+import { isNativeApp, syncNativeReminders } from '../lib/local-reminders';
 import { refreshPushSubscription } from '../lib/push';
 
 const TOUR_SCREENS = ['today', 'challenges', 'library', 'score', 'profile'];
@@ -234,6 +235,17 @@ function AppInner() {
   React.useEffect(() => {
     if (!userId || !onboarded) return;
     refreshPushSubscription({ lang: pushLang }).catch(() => {});
+  }, [userId, onboarded, pushLang]);
+
+  // Phone app: redo the routine reminders the phone has scheduled, on start
+  // and whenever the app comes back to the front (new day, new routine).
+  React.useEffect(() => {
+    if (!userId || !onboarded || !isNativeApp()) return undefined;
+    const sync = () => { syncNativeReminders({ lang: pushLangRef.current }).catch(() => {}); };
+    sync();
+    const onVis = () => { if (document.visibilityState === 'visible') sync(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
   }, [userId, onboarded, pushLang]);
 
   // Open from a notification: jump to Today (that item's sheet) or to

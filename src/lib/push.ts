@@ -1,9 +1,15 @@
 import { supabase } from './supabase';
 import { setMyPrefs, type MyPrefs } from './supabase-routines';
+import {
+  isNativeApp as isPhoneApp, nativeReminderPermission, requestNativeReminderPermission,
+  syncNativeReminders, clearNativeReminders,
+} from './local-reminders';
 
-// Sprint 3: Web Push for routine reminders and HR broadcasts (web app / PWA
-// only; the iOS app bundle is not a browser and gets local notifications
-// later — item 8). SQL: supabase/migrations/20261111000001_*.sql;
+// Sprint 3: Web Push for routine reminders and HR broadcasts (web app / PWA).
+// The phone app (iOS / Android) is not a browser: its routine reminders are
+// local notifications the phone schedules itself (local-reminders.ts, sprint
+// 5). getPushState / enable / disableRoutineReminders cover both, so the
+// "Remind me" switch works the same everywhere. SQL: supabase/migrations/20261111000001_*.sql;
 // sender: supabase/functions/send-reminders; display: public/sw.js.
 //
 // The flow for the "Remind me" switch (Me / Today):
@@ -36,6 +42,7 @@ export interface PushSupport {
   reason: PushUnsupportedReason | null;
   ios: boolean;           // iPhone / iPad (incl. iPadOS that reports as Mac)
   standalone: boolean;    // opened from the Home Screen / as an installed app
+  native?: boolean;       // the phone app: reminders are local notifications
 }
 
 export type PushPermission = 'default' | 'granted' | 'denied' | 'unsupported';
@@ -170,7 +177,16 @@ async function saveSubscription(sub: PushSubscription, lang?: 'en' | 'ar' | null
 }
 
 // Where this browser stands (no prompt, no network except the SW lookup).
+// In the phone app: where its notification permission stands ('subscribed'
+// = allowed; the switch is then on when routine_reminders is on).
 export async function getPushState(): Promise<PushState> {
+  if (isPhoneApp()) {
+    const support: PushSupport = { supported: true, reason: null, ios: isIOS(), standalone: true, native: true };
+    const perm = await nativeReminderPermission().catch(() => 'prompt' as const);
+    if (perm === 'denied') return { state: 'denied', permission: 'denied', endpoint: null, support };
+    if (perm === 'granted') return { state: 'subscribed', permission: 'granted', endpoint: null, support };
+    return { state: 'prompt', permission: 'default', endpoint: null, support };
+  }
   const support = getPushSupport();
   const permission = currentPermission();
   if (!support.supported) return { state: 'unsupported', permission, endpoint: null, support };
@@ -248,6 +264,14 @@ export async function refreshPushSubscription(opts: { lang?: 'en' | 'ar' } = {})
 // "Remind me" on: subscribe this browser (asks permission) and turn
 // routine_reminders on. Returns the new prefs.
 export async function enableRoutineReminders(opts: { lang?: 'en' | 'ar' } = {}): Promise<MyPrefs> {
+  if (isPhoneApp()) {
+    const perm = await requestNativeReminderPermission();
+    if (perm === 'denied') throw pushError('push_denied');
+    if (perm !== 'granted') throw pushError('push_dismissed');
+    const prefs = await setMyPrefs({ routine_reminders: true });
+    await syncNativeReminders({ lang: opts.lang }).catch(() => 0);
+    return prefs;
+  }
   await subscribePush(opts);
   return setMyPrefs({ routine_reminders: true });
 }
@@ -257,6 +281,10 @@ export async function enableRoutineReminders(opts: { lang?: 'en' | 'ar' } = {}):
 // stop every push on this browser too.
 export async function disableRoutineReminders(opts: { unsubscribe?: boolean } = {}): Promise<MyPrefs> {
   const prefs = await setMyPrefs({ routine_reminders: false });
+  if (isPhoneApp()) {
+    await clearNativeReminders().catch(() => {});
+    return prefs;
+  }
   if (opts.unsubscribe) await unsubscribePush().catch(() => false);
   return prefs;
 }

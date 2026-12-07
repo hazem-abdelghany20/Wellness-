@@ -63,6 +63,11 @@ const CODES = {
   challenge_is_automatic: msg('This challenge counts by itself when its exercises are ticked in Today.', 'التحدي ده بيتحسب لوحده لما يتعلّم على تمارينه في «النهارده».'),
   bad_period: msg('Pick a period from the list.', 'اختار فترة من القائمة.'),
   bad_scope: msg('Pick a library from the list.', 'اختار مكتبة من القائمة.'),
+  // Sprint 5: routines for named people.
+  people_required: msg('Pick at least one person.', 'اختار شخص واحد على الأقل.'),
+  person_not_in_company: msg('Someone you picked is no longer in the company. Reload and pick again.', 'فيه حد اخترته مبقاش في الشركة. حدّث الصفحة واختار تاني.'),
+  team_or_people: msg('Pick a team or people, not both.', 'اختار فريق أو ناس، مش الاتنين.'),
+  too_many_people: msg('Pick up to 1,000 people.', 'اختار لحد ١٠٠٠ شخص.'),
 };
 
 function rawOf(e) {
