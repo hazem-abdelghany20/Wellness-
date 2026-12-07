@@ -525,6 +525,7 @@ export interface RoutineAssignment {
   routine_id: string;
   company_id: string;
   team_id: string | null;
+  person_emails?: string[] | null;
   starts_on: string;
   ends_on: string | null;
   active: boolean;
@@ -540,6 +541,8 @@ export interface RoutineAssignmentRow {
   routine_status: LibraryStatus;
   team_id: string | null;
   team_name: string | null;
+  /** Set when the routine went to named people (by email; they may not have joined yet). */
+  people?: AssignedPerson[] | null;
   starts_on: string;
   ends_on: string | null;
   active: boolean;
@@ -547,14 +550,31 @@ export interface RoutineAssignmentRow {
   status: 'upcoming' | 'active' | 'ended' | 'cancelled';
 }
 
-// HR: give a routine to everyone (teamId null) or a team, from a date (default today).
+export interface AssignedPerson {
+  email: string;
+  name: string | null;
+  joined: boolean;
+}
+
+/** Someone HR can give a routine to: a member, or invited and not joined yet. */
+export interface AssignablePerson extends AssignedPerson {
+  team: string | null;
+}
+
+// HR: give a routine to everyone (teamId null), a team, or named people (emails),
+// from a date (default today). A person's own routine replaces the team /
+// everyone routine for that person.
 export async function assignRoutine(opts: {
   routineId: string; teamId?: string | null; startsOn?: string | null; endsOn?: string | null;
+  people?: string[] | null;
 }): Promise<RoutineAssignment> {
-  const { data, error } = await supabase.rpc('hr_assign_routine', {
+  const args: Record<string, unknown> = {
     p_routine_id: opts.routineId, p_team_id: opts.teamId ?? null,
     p_starts_on: opts.startsOn ?? null, p_ends_on: opts.endsOn ?? null,
-  });
+  };
+  // Sent only when used, so assigning to everyone / a team works on any database version.
+  if (opts.people?.length) args.p_people = opts.people;
+  const { data, error } = await supabase.rpc('hr_assign_routine', args);
   if (error) throw error;
   return data as RoutineAssignment;
 }
@@ -573,6 +593,13 @@ export async function listRoutineAssignments(): Promise<RoutineAssignmentRow[]> 
   const { data, error } = await supabase.rpc('hr_routine_assignments');
   if (error) throw error;
   return (data ?? []) as RoutineAssignmentRow[];
+}
+
+// HR: everyone a routine can go to by name — members and invited people.
+export async function listAssignablePeople(): Promise<AssignablePerson[]> {
+  const { data, error } = await supabase.rpc('hr_assignable_people');
+  if (error) throw error;
+  return (data ?? []) as AssignablePerson[];
 }
 
 // One row of the coach's sheet.
@@ -614,8 +641,9 @@ export interface RoutineImportHeader {
   note_ar?: string;
   workdays?: number[];
   day_titles?: Record<string, DayTitle>;
-  assign?: boolean;          // also assign it (team_id / starts_on)
+  assign?: boolean;          // also assign it (team_id or people / starts_on)
   team_id?: string | null;
+  people?: string[];         // emails: assign to these people by name
   starts_on?: string;
 }
 

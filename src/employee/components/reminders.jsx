@@ -77,7 +77,7 @@ function RemindersSetting({ theme: T, lang, remindersOn, onPrefs }) {
   if (r.view === 'denied') {
     return block(
       <>
-        <div style={{ fontSize: 13, color: T.textMuted, lineHeight: 1.5 }}>{deniedHelp(!!r.push?.support?.ios, lang)}</div>
+        <div style={{ fontSize: 13, color: T.textMuted, lineHeight: 1.5 }}>{deniedHelp(!!r.push?.support?.ios, lang, !!r.push?.support?.native)}</div>
         <button type="button" onClick={r.refresh} style={{
           marginTop: 8, background: 'transparent', border: 'none', padding: 0, color: T.accent,
           fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit',
@@ -145,7 +145,7 @@ function ReminderPrompt({ theme: T, lang, remindersOn }) {
     );
   }
   if (result === 'failed') {
-    const text = r.view === 'denied' ? deniedHelp(!!r.push?.support?.ios, lang) : pushErrorText(r.error, lang);
+    const text = r.view === 'denied' ? deniedHelp(!!r.push?.support?.ios, lang, !!r.push?.support?.native) : pushErrorText(r.error, lang);
     return shell(
       <>
         <div role="alert" style={{ fontSize: 14, color: T.text, lineHeight: 1.5 }}>{text}</div>

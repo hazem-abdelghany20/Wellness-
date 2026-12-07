@@ -4,14 +4,17 @@ import { HRButton, Panel, PanelHeader, Badge } from '../../shared/components.jsx
 import { Field, Choice, inputStyle, ConfirmButton } from '../../shared/authoring/ui.jsx';
 import { libraryError } from '../../shared/authoring/errors.js';
 import { pickLang, fmtDate, upcomingSunday, weekdayOf } from '../../shared/authoring/text.js';
+import { PeoplePicker, useAssignablePeople, peopleSummary } from './people-picker.jsx';
 
-// Give a routine to everyone or one team, from a date, optionally until a date.
-export function AssignPanel({ theme, lang, density, routine, teams = [], today, onAssign, onClose }) {
+// Give a routine to everyone, one team or named people, from a date, optionally until a date.
+export function AssignPanel({ theme, lang, density, routine, teams = [], today, onAssign, onClose, loadPeople }) {
   const T = theme;
   const s = (en, ar) => (lang === 'ar' ? ar : en);
   const sunday = upcomingSunday(today);
   const [who, setWho] = React.useState('all');
   const [teamId, setTeamId] = React.useState('');
+  const [people, setPeople] = React.useState([]);
+  const roster = useAssignablePeople(who === 'people', lang, loadPeople);
   const [startsOn, setStartsOn] = React.useState(sunday);
   const [endsOn, setEndsOn] = React.useState('');
   const [busy, setBusy] = React.useState(false);
@@ -22,12 +25,16 @@ export function AssignPanel({ theme, lang, density, routine, teams = [], today, 
     e.preventDefault();
     setError(null);
     if (who === 'team' && !teamId) { setError(s('Pick the team.', 'اختار الفريق.')); return; }
+    if (who === 'people' && !people.length) { setError(s('Pick at least one person.', 'اختار شخص واحد على الأقل.')); return; }
     if (!startsOn) { setError(s('Pick a start date.', 'اختار تاريخ البداية.')); return; }
     if (startsOn < today) { setError(s('Pick today or a later date.', 'اختار النهارده أو تاريخ بعده.')); return; }
     if (endsOn && endsOn < startsOn) { setError(s('The end date must be on or after the start date.', 'تاريخ النهاية لازم يكون بعد البداية أو نفس اليوم.')); return; }
     setBusy(true);
     try {
-      await onAssign({ routineId: routine.id, teamId: who === 'team' ? teamId : null, startsOn, endsOn: endsOn || null });
+      await onAssign({
+        routineId: routine.id, teamId: who === 'team' ? teamId : null, startsOn, endsOn: endsOn || null,
+        ...(who === 'people' ? { people } : {}),
+      });
     } catch (err) {
       setError(libraryError(err, lang));
       setBusy(false);
@@ -44,20 +51,28 @@ export function AssignPanel({ theme, lang, density, routine, teams = [], today, 
         right={<HRButton theme={T} variant="ghost" size="sm" icon="close" onClick={onClose}>{s('Close', 'قفل')}</HRButton>}/>
       <form onSubmit={submit} noValidate aria-label={s('Assign routine', 'وزّع الروتين')} style={{ padding: DENSITY[density].cardPad }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 18 }}>
-          <Field theme={T} label={s('Who', 'مين')}
-            hint={teams.length ? s('A team’s own routine replaces the company-wide one for that team.', 'روتين الفريق بيحل محل روتين الشركة كلها للفريق ده.') : null}>
+          <Field theme={T} label={s('Who', 'مين')} style={who === 'people' ? { gridColumn: '1 / -1' } : undefined}
+            hint={who === 'people'
+              ? s('These people see only the routines given to them by name, not the team or everyone routine. Invited people get it when they join.',
+                  'الناس دول هيشوفوا الروتين اللي اتدالهم بالاسم بس، مش روتين الفريق أو الكل. اللي لسه متدعي هيوصله لما يدخل.')
+              : teams.length ? s('A team’s own routine replaces the company-wide one for that team.', 'روتين الفريق بيحل محل روتين الشركة كلها للفريق ده.') : null}>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <Choice theme={T} selected={who === 'all'} onClick={() => setWho('all')}>{s('Everyone', 'كل الموظفين')}</Choice>
               <Choice theme={T} selected={who === 'team'} onClick={() => setWho('team')} disabled={!teams.length}
                 title={!teams.length ? s('No teams yet. Add teams when you import people.', 'لسه مفيش فرق. ضيف الفرق وانت بتستورد الموظفين.') : undefined}>
                 {s('One team', 'فريق واحد')}
               </Choice>
+              <Choice theme={T} selected={who === 'people'} onClick={() => setWho('people')}>{s('Some people', 'ناس معيّنين')}</Choice>
             </div>
             {who === 'team' && (
               <select value={teamId} onChange={(e) => setTeamId(e.target.value)} aria-label={s('Team', 'الفريق')} style={{ ...inputStyle(T), marginTop: 8 }}>
                 <option value="">{s('Pick a team…', 'اختار فريق…')}</option>
                 {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
+            )}
+            {who === 'people' && (
+              <PeoplePicker theme={T} lang={lang} people={roster.people} loading={roster.loading} error={roster.error}
+                value={people} onChange={setPeople}/>
             )}
           </Field>
           <Field theme={T} label={s('Starts', 'يبدأ')} hint={day(startsOn)}>
@@ -118,7 +133,7 @@ export function AssignmentsPanel({ theme, lang, density, assignments = [], onEnd
         <div style={{ flex: 1, minWidth: 200 }}>
           <div style={{ fontSize: 13, color: T.text, fontWeight: 600 }}>{pickLang(lang, a.routine_title_en, a.routine_title_ar)}</div>
           <div style={{ fontSize: 11, color: T.textMuted, marginTop: 2 }}>
-            {a.team_name || s('Everyone', 'كل الموظفين')} · {fmtDate(a.starts_on, lang)} {arrow} {a.ends_on ? fmtDate(a.ends_on, lang) : s('no end date', 'من غير نهاية')}
+            {a.people?.length ? peopleSummary(a.people, lang) : a.team_name || s('Everyone', 'كل الموظفين')} · {fmtDate(a.starts_on, lang)} {arrow} {a.ends_on ? fmtDate(a.ends_on, lang) : s('no end date', 'من غير نهاية')}
           </div>
         </div>
         <Badge theme={T} tone={tone}>{s(en, ar)}</Badge>
