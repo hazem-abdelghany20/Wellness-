@@ -1,5 +1,5 @@
 import React from 'react';
-import { PeoplePicker, useAssignablePeople } from './people-picker.jsx';
+import { PeoplePicker, useAssignablePeople, ReplacesPicker, sharedRoutines } from './people-picker.jsx';
 import { DENSITY } from '../../shared/tokens.jsx';
 import { HRButton, Panel, PanelHeader, Badge } from '../../shared/components.jsx';
 import { Field, Choice, inputStyle, LangPair } from '../../shared/authoring/ui.jsx';
@@ -53,7 +53,7 @@ const fileTitle = (name) => clean(String(name || '').replace(/\.[a-z0-9]+$/i, ''
 
 // Import a routine from the coach's sheet: template → upload → preview
 // (problems, warnings, new exercises) → import (optionally assign).
-export function RoutineImportPanel({ theme, lang, density, teams = [], today, onImported, onClose, api, videoApi = bulkVideoApi, loadPeople }) {
+export function RoutineImportPanel({ theme, lang, density, teams = [], assignments = [], today, onImported, onClose, api, videoApi = bulkVideoApi, loadPeople }) {
   const T = theme;
   const s = (en, ar) => (lang === 'ar' ? ar : en);
   const preview = api?.preview || previewRoutineImport;
@@ -65,6 +65,8 @@ export function RoutineImportPanel({ theme, lang, density, teams = [], today, on
   const [assign, setAssign] = React.useState('none'); // 'none' | 'all' | 'team' | 'people'
   const [teamId, setTeamId] = React.useState('');
   const [people, setPeople] = React.useState([]);
+  const [replaces, setReplaces] = React.useState([]);
+  const shared = React.useMemo(() => sharedRoutines(assignments), [assignments]);
   const roster = useAssignablePeople(assign === 'people', lang, loadPeople);
   const [startsOn, setStartsOn] = React.useState(() => upcomingSunday(today));
   const [busy, setBusy] = React.useState(null);       // 'read' | 'save'
@@ -75,7 +77,7 @@ export function RoutineImportPanel({ theme, lang, density, teams = [], today, on
     title_en: clean(form.title_en), ...(clean(form.title_ar) ? { title_ar: clean(form.title_ar) } : {}),
     ...(assign !== 'none' ? {
       assign: true, team_id: assign === 'team' ? teamId : null, starts_on: startsOn,
-      ...(assign === 'people' ? { people } : {}),
+      ...(assign === 'people' ? { people, ...(replaces.length ? { replaces } : {}) } : {}),
     } : {}),
   });
 
@@ -218,8 +220,11 @@ export function RoutineImportPanel({ theme, lang, density, teams = [], today, on
                 )}
               </div>
               {assign === 'people' && (
-                <PeoplePicker theme={T} lang={lang} people={roster.people} loading={roster.loading} error={roster.error}
-                  value={people} onChange={setPeople}/>
+                <>
+                  <PeoplePicker theme={T} lang={lang} people={roster.people} loading={roster.loading} error={roster.error}
+                    value={people} onChange={setPeople}/>
+                  <ReplacesPicker theme={T} lang={lang} options={shared} value={replaces} onChange={setReplaces}/>
+                </>
               )}
             </div>
 

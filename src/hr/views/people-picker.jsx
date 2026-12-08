@@ -102,6 +102,55 @@ function linkStyle(T) {
   };
 }
 
+// The shared routines (everyone or a team, running or upcoming) a by-name
+// routine can replace, one entry per routine: [{ id, title_en, title_ar, who }].
+// who: team names and/or null for everyone.
+export function sharedRoutines(assignments = [], excludeRoutineId = null) {
+  const byId = new Map();
+  for (const a of assignments) {
+    if (a.people?.length || !(a.status === 'active' || a.status === 'upcoming')) continue;
+    if (!a.routine_id || a.routine_id === excludeRoutineId) continue;
+    const r = byId.get(a.routine_id) || { id: a.routine_id, title_en: a.routine_title_en, title_ar: a.routine_title_ar, who: [] };
+    const who = a.team_id ? a.team_name || '' : null;
+    if (!r.who.includes(who)) r.who.push(who);
+    byId.set(a.routine_id, r);
+  }
+  return [...byId.values()].sort((x, y) => String(x.title_en || '').localeCompare(String(y.title_en || '')));
+}
+
+// "Instead of": tick shared routines these people skip while this one runs.
+// Nothing ticked = the routine is added on top. value / onChange: routine ids.
+export function ReplacesPicker({ theme, lang, options = [], value = [], onChange }) {
+  const T = theme;
+  const s = (en, ar) => (lang === 'ar' ? ar : en);
+  if (!options.length) return null;
+  const picked = new Set(value);
+  const toggle = (id) => {
+    const next = new Set(picked);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    onChange([...next]);
+  };
+  const whoLabel = (who) => who.map((w) => (w === null ? s('Everyone', 'كل الموظفين') : w)).join(lang === 'ar' ? '، ' : ', ');
+  return (
+    <div style={{ marginTop: 14 }}>
+      <div style={{ fontSize: 12, fontWeight: 700, color: T.text }}>{s('Instead of (optional)', 'بدل (اختياري)')}</div>
+      <div style={{ fontSize: 11, color: T.textMuted, margin: '4px 0 8px' }}>
+        {s('They skip what you tick while this routine runs. Tick nothing to add it on top.',
+           'هيسيبوا اللي تعلّم عليه طول ما الروتين ده شغال. متعلّمش على حاجة علشان يتضاف فوق.')}
+      </div>
+      <div role="group" aria-label={s('Instead of', 'بدل')} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {options.map((r) => (
+          <label key={r.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: T.text, cursor: 'pointer' }}>
+            <input type="checkbox" checked={picked.has(r.id)} onChange={() => toggle(r.id)}/>
+            <span>{(lang === 'ar' ? r.title_ar || r.title_en : r.title_en || r.title_ar) || ''}</span>
+            <span style={{ fontSize: 11, color: T.textMuted }}>· {whoLabel(r.who)}</span>
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // "Farida, Yasmin +3" for a list of assigned people.
 export function peopleSummary(people = [], lang) {
   const names = people.map((p) => (p.name || p.email || '').split(/\s+/)[0]).filter(Boolean);

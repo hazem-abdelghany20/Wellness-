@@ -168,6 +168,67 @@ describe('HR routines', () => {
     }));
   });
 
+  it('a by-name routine adds on top, or replaces the shared routines HR ticks', async () => {
+    lib.listRoutineAssignments.mockResolvedValue([
+      { id: 'a1', routine_id: 'r-desk', routine_title_en: 'Daily desk routine', team_id: null, team_name: null,
+        starts_on: '2026-11-01', ends_on: null, active: true, status: 'active' },
+      { id: 'a4', routine_id: 'r-beg', routine_title_en: 'Office Strength - Beginner', team_id: null, team_name: null,
+        starts_on: '2026-11-01', ends_on: null, active: true, status: 'active' },
+      { id: 'a5', routine_id: 'r-sales', routine_title_en: 'Sales stretch', team_id: 'team-sales', team_name: 'Sales',
+        starts_on: '2026-11-20', ends_on: null, active: true, status: 'upcoming' },
+      { id: 'a6', routine_id: 'r-old', routine_title_en: 'Old routine', team_id: null, team_name: null,
+        starts_on: '2026-10-01', ends_on: '2026-10-30', active: true, status: 'ended' },
+    ]);
+    view();
+    fireEvent.click(await screen.findByRole('button', { name: 'Assign' }));
+    expect(screen.queryByRole('group', { name: 'Instead of' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Some people' }));
+    expect(screen.getByText(/Added on top of what everyone \(or their team\) gets/)).toBeInTheDocument();
+    // Shared routines only: not the one being assigned, not ended ones.
+    const instead = screen.getByRole('group', { name: 'Instead of' });
+    expect(within(instead).getAllByRole('checkbox')).toHaveLength(2);
+    expect(within(instead).getByText('Office Strength - Beginner')).toBeInTheDocument();
+    expect(within(instead).getByText('· Sales')).toBeInTheDocument();
+    expect(within(instead).queryByText('Daily desk routine')).not.toBeInTheDocument();
+    expect(within(instead).queryByText('Old routine')).not.toBeInTheDocument();
+
+    await screen.findByText('Farida Hafeez');
+    fireEvent.click(within(screen.getByRole('group', { name: 'People' })).getAllByRole('checkbox')[0]);
+    fireEvent.click(within(instead).getByRole('checkbox', { name: /Office Strength - Beginner/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+    fireEvent.click(within(screen.getByRole('form', { name: 'Assign routine' })).getByRole('button', { name: 'Assign' }));
+    await waitFor(() => expect(lib.assignRoutine).toHaveBeenCalledWith({
+      routineId: 'r-desk', teamId: null, startsOn: '2026-11-09', endsOn: null,
+      people: ['farida.hafeez@ueg.com'], replaces: ['r-beg'],
+    }));
+  });
+
+  it('says who already has the routine and from when', async () => {
+    lib.assignRoutine.mockRejectedValueOnce({
+      message: 'already_assigned',
+      details: JSON.stringify({ names: ['Mohamed El Melegy', 'Refaat Taha'], starts_on: '2026-12-13', ends_on: null }),
+    });
+    view();
+    fireEvent.click(await screen.findByRole('button', { name: 'Assign' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Some people' }));
+    await screen.findByText('Farida Hafeez');
+    fireEvent.click(within(screen.getByRole('group', { name: 'People' })).getAllByRole('checkbox')[0]);
+    fireEvent.click(within(screen.getByRole('form', { name: 'Assign routine' })).getByRole('button', { name: 'Assign' }));
+    expect(await screen.findByText('Mohamed and Refaat already have this routine from 13 Dec. End or cancel that one below first, or pick other dates.'))
+      .toBeInTheDocument();
+  });
+
+  it('shows what a by-name routine replaces', async () => {
+    lib.listRoutineAssignments.mockResolvedValue([
+      { id: 'a3', routine_id: 'r-adv', routine_title_en: 'Office Strength - Advanced', team_id: null, team_name: null,
+        people: [{ email: 'm@x.com', name: 'Mohamed El Melegy', joined: false }],
+        replaces: [{ id: 'r-beg', title_en: 'Office Strength - Beginner', title_ar: null }],
+        starts_on: '2026-11-01', ends_on: null, active: true, status: 'active' },
+    ]);
+    view();
+    expect(await screen.findByText(/Mohamed · 1 Nov → no end date · instead of Office Strength - Beginner/)).toBeInTheDocument();
+  });
+
   it('shows named people on an assignment', async () => {
     lib.listRoutineAssignments.mockResolvedValue([
       { id: 'a3', routine_id: 'r-desk', routine_title_en: 'Daily desk routine', team_id: null, team_name: null,
