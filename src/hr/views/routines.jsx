@@ -92,11 +92,12 @@ function HRRoutinesPage({ theme, lang, density, api = hrRoutineApi }) {
               </>}/>
             <Flash theme={T} flash={flash}/>
             {assigning && (
-              <AssignPanel key={assigning.id} theme={T} lang={lang} density={density} routine={assigning} teams={teams} today={today}
+              <AssignPanel key={assigning.id} theme={T} lang={lang} density={density} routine={assigning} teams={teams}
+                assignments={assignments} today={today}
                 onAssign={handleAssign} onClose={() => setAssigning(null)}/>
             )}
             {importing && (
-              <RoutineImportPanel theme={T} lang={lang} density={density} teams={teams} today={today}
+              <RoutineImportPanel theme={T} lang={lang} density={density} teams={teams} assignments={assignments} today={today}
                 onImported={onImported} onClose={() => setImporting(false)}/>
             )}
             <AssignmentsPanel theme={T} lang={lang} density={density} assignments={assignments} onEnd={handleEnd}/>

@@ -4,16 +4,18 @@ import { HRButton, Panel, PanelHeader, Badge } from '../../shared/components.jsx
 import { Field, Choice, inputStyle, ConfirmButton } from '../../shared/authoring/ui.jsx';
 import { libraryError } from '../../shared/authoring/errors.js';
 import { pickLang, fmtDate, upcomingSunday, weekdayOf } from '../../shared/authoring/text.js';
-import { PeoplePicker, useAssignablePeople, peopleSummary } from './people-picker.jsx';
+import { PeoplePicker, useAssignablePeople, peopleSummary, ReplacesPicker, sharedRoutines } from './people-picker.jsx';
 
 // Give a routine to everyone, one team or named people, from a date, optionally until a date.
-export function AssignPanel({ theme, lang, density, routine, teams = [], today, onAssign, onClose, loadPeople }) {
+export function AssignPanel({ theme, lang, density, routine, teams = [], assignments = [], today, onAssign, onClose, loadPeople }) {
   const T = theme;
   const s = (en, ar) => (lang === 'ar' ? ar : en);
   const sunday = upcomingSunday(today);
   const [who, setWho] = React.useState('all');
   const [teamId, setTeamId] = React.useState('');
   const [people, setPeople] = React.useState([]);
+  const [replaces, setReplaces] = React.useState([]);
+  const shared = React.useMemo(() => sharedRoutines(assignments, routine?.id), [assignments, routine?.id]);
   const roster = useAssignablePeople(who === 'people', lang, loadPeople);
   const [startsOn, setStartsOn] = React.useState(sunday);
   const [endsOn, setEndsOn] = React.useState('');
@@ -33,7 +35,7 @@ export function AssignPanel({ theme, lang, density, routine, teams = [], today, 
     try {
       await onAssign({
         routineId: routine.id, teamId: who === 'team' ? teamId : null, startsOn, endsOn: endsOn || null,
-        ...(who === 'people' ? { people } : {}),
+        ...(who === 'people' ? { people, ...(replaces.length ? { replaces } : {}) } : {}),
       });
     } catch (err) {
       setError(libraryError(err, lang));
@@ -53,8 +55,8 @@ export function AssignPanel({ theme, lang, density, routine, teams = [], today, 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 18 }}>
           <Field theme={T} label={s('Who', 'مين')} style={who === 'people' ? { gridColumn: '1 / -1' } : undefined}
             hint={who === 'people'
-              ? s('These people see only the routines given to them by name, not the team or everyone routine. Invited people get it when they join.',
-                  'الناس دول هيشوفوا الروتين اللي اتدالهم بالاسم بس، مش روتين الفريق أو الكل. اللي لسه متدعي هيوصله لما يدخل.')
+              ? s('Added on top of what everyone (or their team) gets. Invited people get it when they join.',
+                  'بيتضاف فوق اللي بياخده كل الموظفين (أو فريقهم). اللي لسه متدعي هيوصله لما يدخل.')
               : teams.length ? s('A team’s own routine replaces the company-wide one for that team.', 'روتين الفريق بيحل محل روتين الشركة كلها للفريق ده.') : null}>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <Choice theme={T} selected={who === 'all'} onClick={() => setWho('all')}>{s('Everyone', 'كل الموظفين')}</Choice>
@@ -71,8 +73,11 @@ export function AssignPanel({ theme, lang, density, routine, teams = [], today, 
               </select>
             )}
             {who === 'people' && (
-              <PeoplePicker theme={T} lang={lang} people={roster.people} loading={roster.loading} error={roster.error}
-                value={people} onChange={setPeople}/>
+              <>
+                <PeoplePicker theme={T} lang={lang} people={roster.people} loading={roster.loading} error={roster.error}
+                  value={people} onChange={setPeople}/>
+                <ReplacesPicker theme={T} lang={lang} options={shared} value={replaces} onChange={setReplaces}/>
+              </>
             )}
           </Field>
           <Field theme={T} label={s('Starts', 'يبدأ')} hint={day(startsOn)}>
@@ -134,6 +139,9 @@ export function AssignmentsPanel({ theme, lang, density, assignments = [], onEnd
           <div style={{ fontSize: 13, color: T.text, fontWeight: 600 }}>{pickLang(lang, a.routine_title_en, a.routine_title_ar)}</div>
           <div style={{ fontSize: 11, color: T.textMuted, marginTop: 2 }}>
             {a.people?.length ? peopleSummary(a.people, lang) : a.team_name || s('Everyone', 'كل الموظفين')} · {fmtDate(a.starts_on, lang)} {arrow} {a.ends_on ? fmtDate(a.ends_on, lang) : s('no end date', 'من غير نهاية')}
+            {a.replaces?.length > 0 && (
+              <> · {s('instead of', 'بدل')} {a.replaces.map((r) => pickLang(lang, r.title_en, r.title_ar)).join(lang === 'ar' ? '، ' : ', ')}</>
+            )}
           </div>
         </div>
         <Badge theme={T} tone={tone}>{s(en, ar)}</Badge>

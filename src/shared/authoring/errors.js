@@ -2,7 +2,7 @@
 // of src/lib/supabase-routines.ts). Codes errors.ts doesn't know yet are
 // mapped here first; everything else falls through to friendlyErrorI18n().
 import { friendlyErrorI18n } from '../../lib/errors';
-import { msg } from './text.js';
+import { msg, fmtDate, fmtNum } from './text.js';
 
 const SETTING_LABELS = {
   recognition: msg('Recognition', 'التقدير'),
@@ -68,7 +68,33 @@ const CODES = {
   person_not_in_company: msg('Someone you picked is no longer in the company. Reload and pick again.', 'فيه حد اخترته مبقاش في الشركة. حدّث الصفحة واختار تاني.'),
   team_or_people: msg('Pick a team or people, not both.', 'اختار فريق أو ناس، مش الاتنين.'),
   too_many_people: msg('Pick up to 1,000 people.', 'اختار لحد ١٠٠٠ شخص.'),
+  // Sprint 5b: a person's own routine adds on top, "instead of" shared ones.
+  replaces_needs_people: msg('“Instead of” works only when you pick people.', '«بدل» بتشتغل بس لما تختار ناس.'),
+  replace_not_found: msg('A routine you ticked under “Instead of” no longer exists. Reload and pick again.', 'فيه روتين علّمت عليه في «بدل» مبقاش موجود. حدّث الصفحة واختار تاني.'),
+  too_many_replaces: msg('Tick up to 50 routines under “Instead of”.', 'علّم على لحد ٥٠ روتين في «بدل».'),
 };
+
+// "already_assigned" with DETAIL {names, starts_on, ends_on}: say who and from when.
+function alreadyAssigned(e, lang) {
+  let d = null;
+  try { d = typeof e?.details === 'string' ? JSON.parse(e.details) : e?.details; } catch { d = null; }
+  if (!d || !d.starts_on) return null;
+  const ar = lang === 'ar';
+  const first = (n) => String(n || '').split(/[\s@]+/)[0];
+  const names = Array.isArray(d.names) ? d.names.map(first).filter(Boolean) : [];
+  const shown = names.length > 3
+    ? `${names.slice(0, 3).join(ar ? '، ' : ', ')} +${ar ? fmtNum(names.length - 3, 'ar') : names.length - 3}`
+    : names.length > 1
+      ? `${names.slice(0, -1).join(ar ? '، ' : ', ')}${ar ? ' و' : ' and '}${names[names.length - 1]}`
+      : names[0] || '';
+  const when = d.ends_on
+    ? (ar ? `من ${fmtDate(d.starts_on, 'ar')} لـ${fmtDate(d.ends_on, 'ar')}` : `from ${fmtDate(d.starts_on, 'en')} to ${fmtDate(d.ends_on, 'en')}`)
+    : (ar ? `من ${fmtDate(d.starts_on, 'ar')}` : `from ${fmtDate(d.starts_on, 'en')}`);
+  const fix = ar ? 'وقّفه أو الغيه من تحت الأول، أو اختار تواريخ تانية.' : 'End or cancel that one below first, or pick other dates.';
+  if (!shown) return ar ? `الروتين ده متوزّع عليهم ${when}. ${fix}` : `This routine already goes to them ${when}. ${fix}`;
+  if (ar) return `${shown} ${names.length > 1 ? 'عندهم' : 'عنده'} الروتين ده ${when}. ${fix}`;
+  return `${shown} already ${names.length > 1 ? 'have' : 'has'} this routine ${when}. ${fix}`;
+}
 
 function rawOf(e) {
   if (!e) return '';
@@ -92,6 +118,10 @@ export function libraryError(e, lang) {
     return label
       ? pick(msg(`That value isn’t allowed for “${label.en}”.`, `القيمة دي مش مسموحة في «${label.ar}».`))
       : pick(msg('That setting isn’t allowed.', 'الإعداد ده مش مسموح.'));
+  }
+  if (/\balready_assigned\b/.test(raw)) {
+    const said = alreadyAssigned(e, lang);
+    if (said) return said;
   }
   // public_item_read_only, starts_in_the_past, already_assigned, too_large,
   // bad_type: errors.ts already has copy for them.

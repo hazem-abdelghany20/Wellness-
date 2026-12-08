@@ -543,6 +543,8 @@ export interface RoutineAssignmentRow {
   team_name: string | null;
   /** Set when the routine went to named people (by email; they may not have joined yet). */
   people?: AssignedPerson[] | null;
+  /** By-name only: the shared routines these people skip while this one runs. */
+  replaces?: { id: string; title_en: string | null; title_ar: string | null }[] | null;
   starts_on: string;
   ends_on: string | null;
   active: boolean;
@@ -562,11 +564,12 @@ export interface AssignablePerson extends AssignedPerson {
 }
 
 // HR: give a routine to everyone (teamId null), a team, or named people (emails),
-// from a date (default today). A person's own routine replaces the team /
-// everyone routine for that person.
+// from a date (default today). A person's own routine is added on top of the
+// team / everyone routines; `replaces` (routine ids) are the shared routines
+// those people skip while it runs.
 export async function assignRoutine(opts: {
   routineId: string; teamId?: string | null; startsOn?: string | null; endsOn?: string | null;
-  people?: string[] | null;
+  people?: string[] | null; replaces?: string[] | null;
 }): Promise<RoutineAssignment> {
   const args: Record<string, unknown> = {
     p_routine_id: opts.routineId, p_team_id: opts.teamId ?? null,
@@ -574,6 +577,7 @@ export async function assignRoutine(opts: {
   };
   // Sent only when used, so assigning to everyone / a team works on any database version.
   if (opts.people?.length) args.p_people = opts.people;
+  if (opts.people?.length && opts.replaces?.length) args.p_replaces = opts.replaces;
   const { data, error } = await supabase.rpc('hr_assign_routine', args);
   if (error) throw error;
   return data as RoutineAssignment;
@@ -644,6 +648,7 @@ export interface RoutineImportHeader {
   assign?: boolean;          // also assign it (team_id or people / starts_on)
   team_id?: string | null;
   people?: string[];         // emails: assign to these people by name
+  replaces?: string[];       // with people: shared routine ids they skip while it runs
   starts_on?: string;
 }
 
